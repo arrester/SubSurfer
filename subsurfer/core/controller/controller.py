@@ -8,6 +8,7 @@ SubSurfer Controller Module
 import asyncio
 from typing import Set, Dict, Any, List
 from datetime import datetime
+from urllib.parse import urlsplit
 import os
 
 from subsurfer.core.cli.cli import console, print_status
@@ -35,6 +36,13 @@ class SubSurferController:
         self.active_handler = ActiveHandler(target, silent=silent)
         self.takeover_handler = TakeoverHandler(target, silent=silent)
         self.ports = None
+
+    @staticmethod
+    def _format_port_scan_url(url: str, port: int) -> str:
+        parsed_url = urlsplit(url)
+        if parsed_url.port is not None:
+            return url
+        return parsed_url._replace(netloc=f"{parsed_url.netloc}:{port}").geturl()
         
     def get_output_path(self, user_path: str = None) -> str:
         """결과 저장 경로 생성
@@ -88,9 +96,9 @@ class SubSurferController:
                 # 포트 스캔 결과
                 if 'all_urls' in results and results['all_urls']:
                     f.write("SubSurfer - subdomain-webserver-portscan\n")
-                    for subdomain, urls in sorted(results['all_urls'].items()):
+                    for _, urls in sorted(results['all_urls'].items()):
                         for url, port in urls:
-                            f.write(f"{url}:{port}\n")
+                            f.write(f"{self._format_port_scan_url(url, port)}\n")
                     f.write("\n")
                 
                 # 웹 서버는 아니지만 활성화된 서비스 목록
@@ -130,9 +138,9 @@ class SubSurferController:
                 # 웹 서버 포트스캔 결과만 출력
                 web_urls = []
                 all_urls = results_dict.get('all_urls', {})
-                for subdomain, urls in all_urls.items():
+                for urls in all_urls.values():
                     for url, port in urls:
-                        web_urls.append(f"{url}:{port}")
+                        web_urls.append(self._format_port_scan_url(url, port))
                 
                 if web_urls:
                     for url in sorted(web_urls):
@@ -191,9 +199,9 @@ class SubSurferController:
         if results_dict.get('all_urls'):
             print("")
             print_status("Port Scan Results:", "info")
-            for subdomain, urls in sorted(results_dict['all_urls'].items()):
+            for _, urls in sorted(results_dict['all_urls'].items()):
                 for url, port in urls:
-                    console.print(f"[cyan]{url}:{port}[/]")
+                    console.print(f"[cyan]{self._format_port_scan_url(url, port)}[/]")
         
         # 활성화된 서비스 출력
         if results_dict['enabled_services']:
