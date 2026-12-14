@@ -12,6 +12,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.box import ROUNDED
 
+from subsurfer import __version__
 from subsurfer.core.config import MAX_WEB_CONCURRENCY
 
 console = Console()
@@ -25,7 +26,7 @@ def print_banner(force=False):
     if not is_cli_mode() and not force:
         return
         
-    banner = r"""
+    banner = rf"""
     🏄‍♂️  SubSurfer  🌊 
     ----------------------
      _____         _      _____                __             
@@ -33,7 +34,7 @@ def print_banner(force=False):
     \ `--.  _   _ | |__  \ `--.  _   _  _ __ | |_   ___  _ __ 
      `--. \| | | || '_ \  `--. \| | | || '__||  _| / _ \| '__|
     /\__/ /| |_| || |_) |/\__/ /| |_| || |   | |  |  __/| |   
-    \____/  \__,_||_.__/ \____/  \__,_||_|   |_|   \___||_|   v1.2
+    \____/  \__,_||_.__/ \____/  \__,_||_|   |_|   \___||_|   v{__version__}
     """
     
     # 배너 패널 생성
