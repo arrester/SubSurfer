@@ -99,7 +99,14 @@ class SubSurferController:
                     for subdomain in sorted(results['enabled_services']):
                         f.write(f"{subdomain}\n")
                     f.write("\n")
-                
+
+                if results.get('cloud_endpoints'):
+                    f.write("SubSurfer - cloud-endpoints\n")
+                    for finding in results['cloud_endpoints']:
+                        sources = ', '.join(finding['sources'])
+                        f.write(f"{finding['endpoint']} ({finding['service']}, {sources})\n")
+                    f.write("\n")
+
                 # Takeover 취약점이 있는 서브도메인
                 if results.get('vulnerable_takeover'):
                     f.write("SubSurfer - vulnerable-takeover\n")
@@ -201,7 +208,14 @@ class SubSurferController:
             print_status("Activated Services:", "info")
             for service in sorted(results_dict['enabled_services']):
                 console.print(f"[cyan]{service}[/]")
-        
+
+        if results_dict.get('cloud_endpoints'):
+            print("")
+            print_status("Cloud Endpoints Discovered:", "info")
+            for finding in results_dict['cloud_endpoints']:
+                sources = ', '.join(finding['sources'])
+                console.print(f"[cyan]{finding['endpoint']}[/] ({finding['service']}, {sources})")
+
         if output_path:
             print("")
             print_status(f"Path where results are saved: {output_path}", "success")

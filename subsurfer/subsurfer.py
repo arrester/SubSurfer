@@ -96,6 +96,7 @@ async def main():
         'web_servers': web_services.get('web_servers', set()),
         'enabled_services': web_services.get('enabled_services', set()),
         'all_urls': web_services.get('all_urls', {}),
+        'cloud_endpoints': web_services.get('cloud_endpoints', []),
         'vulnerable_takeover': vulnerable_domains
     }
     
@@ -120,6 +121,7 @@ async def main():
             'web_servers': list(results_dict['web_servers']),
             'enabled_services': list(results_dict['enabled_services']),
             'all_urls': {k: list(v) for k, v in results_dict['all_urls'].items()},
+            'cloud_endpoints': results_dict['cloud_endpoints'],
             'vulnerable_takeover': results_dict.get('vulnerable_takeover', [])
         }
         print(json.dumps(json_results, indent=None))

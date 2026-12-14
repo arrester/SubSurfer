@@ -5,11 +5,13 @@
 """
 import asyncio
 import aiohttp
-from typing import Dict, Set, List, Tuple, Optional
+from typing import Any, Dict, Set, List, Tuple, Mapping
 import random
 from rich.console import Console
 import warnings
 import socket
+
+from subsurfer.core.handler.passive.cloud_endpoints import CloudEndpointDetector
 
 # Wappalyzer 로드 시도
 try:
@@ -25,6 +27,22 @@ try:
     HAS_WEBTECH = True
 except Exception:
     HAS_WEBTECH = False
+
+if HAS_WEBTECH:
+    class _WebTechWithCloudEvidence(webtech.WebTech):
+        def __init__(self, observe_response):
+            super().__init__(options={'json': True})
+            self._observe_response = observe_response
+
+        def perform(self, target):
+            try:
+                data = target.data
+                headers = {name: value[0] for name, value in data['headers'].items()}
+                self._observe_response(data['url'], headers, data['html'])
+            except (AttributeError, KeyError, TypeError):
+                pass
+            return super().perform(target)
+
 console = Console()
 class WebScanner:
     """웹 서비스 스캐너"""
@@ -57,6 +75,7 @@ class WebScanner:
         self.enabled_services = set()  # 웹 서버는 아니지만 활성화된 서비스
         self.session = None  # aiohttp 세션
         self.all_urls = {}  # 포트 스캔으로 발견된 모든 URL 저장
+        self._cloud_endpoints = CloudEndpointDetector()
         
     async def __aenter__(self):
         """비동기 컨텍스트 매니저 진입"""
@@ -72,6 +91,14 @@ class WebScanner:
     def _get_random_user_agent(self) -> str:
         """랜덤 User-Agent 반환"""
         return random.choice(self.user_agents)
+
+    def _observe_cloud_response(self, url: str, headers: Mapping[str, str],
+                                html: str = '', parsed_html=None) -> None:
+        try:
+            self._cloud_endpoints.observe_response(url, headers, html=html, parsed_html=parsed_html)
+        except Exception:
+            # Inventory errors must not change the web service result or trigger a retry.
+            pass
         
     async def check_web_server(self, subdomain: str, port: int = None) -> Tuple[bool, str, Dict]:
         """웹 서버 여부 확인"""
@@ -93,6 +120,9 @@ class WebScanner:
                         aiohttp_client_session=self.session
                     )
                     analysis = self.wappalyzer.analyze_with_versions_and_categories(webpage)
+                    self._observe_cloud_response(
+                        webpage.url, webpage.headers, webpage.html, webpage.parsed_html
+                    )
                     if port:
                         self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
                         self.all_urls[subdomain].append((url, port))
@@ -103,7 +133,7 @@ class WebScanner:
             # Wappalyzer 사용 불가 또는 실패 시 webtech fallback
             if HAS_WEBTECH:
                 try:
-                    wt = webtech.WebTech(options={'json': True})
+                    wt = _WebTechWithCloudEvidence(self._observe_cloud_response)
                     report = wt.start_from_url(url)
                     analysis = self._parse_webtech_report(report)
                     if port:
@@ -118,6 +148,9 @@ class WebScanner:
                 try:
                     async with self.session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=2), ssl=False) as resp:
                         if resp.status:
+                            for redirect in resp.history:
+                                self._observe_cloud_response(str(redirect.url), redirect.headers)
+                            self._observe_cloud_response(str(resp.url), resp.headers)
                             if port:
                                 self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
                                 self.all_urls[subdomain].append((url, port))
@@ -168,9 +201,10 @@ class WebScanner:
             
         return web_services
         
-    async def scan(self, subdomains: Set[str]) -> Dict[str, Dict]:
+    async def scan(self, subdomains: Set[str]) -> Dict[str, Any]:
         """모든 서브도메인 스캔"""
         web_services = {}
+        self._cloud_endpoints.observe_dns((self.domain, *subdomains))
         
         # 동시 실행할 최대 작업 수 제한
         semaphore = asyncio.Semaphore(50)  # 동시에 50개까지 실행
@@ -200,5 +234,6 @@ class WebScanner:
             'web_services': web_services,
             'web_servers': self.web_servers,
             'enabled_services': self.enabled_services,
-            'all_urls': self.all_urls  # 포트 스캔 결과 포함
-        } 
+            'all_urls': self.all_urls,  # 포트 스캔 결과 포함
+            'cloud_endpoints': self._cloud_endpoints.get_results(),
+        }
