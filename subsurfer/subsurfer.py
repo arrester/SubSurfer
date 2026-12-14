@@ -81,7 +81,7 @@ async def main():
         ports = controller.parse_ports(args.port)
         
     # 웹 서비스 스캔
-    web_services = await controller.scan_web_services(all_subdomains, ports)
+    web_services = await controller.scan_web_services(all_subdomains, ports, concurrency=args.web_concurrency)
     
     # Takeover 스캔 (옵션)
     vulnerable_domains = []

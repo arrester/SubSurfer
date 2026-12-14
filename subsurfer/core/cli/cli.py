@@ -12,6 +12,8 @@ from rich.table import Table
 from rich.text import Text
 from rich.box import ROUNDED
 
+from subsurfer.core.config import MAX_WEB_CONCURRENCY
+
 console = Console()
 
 def is_cli_mode():
@@ -101,6 +103,10 @@ def print_usage():
     options_table.add_row("-dp, --default-ports", "Scan default ports")
     options_table.add_row("-fp, --fast-ports", "Scan fast ports (common web ports only)")
     options_table.add_row("-p, --port", "Custom port range (e.g. 1-65535)")
+    options_table.add_row(
+        "--web-concurrency N",
+        f"Maximum concurrent subdomains during web scanning (1-{MAX_WEB_CONCURRENCY}, default: {MAX_WEB_CONCURRENCY})"
+    )
     options_table.add_row("-pipeweb", "Output web server results for pipeline")
     options_table.add_row("-pipesub", "Output subdomain results for pipeline")
     options_table.add_row("-pipeact", "Output webserver + not webserver activate server results for pipeline")

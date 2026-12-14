@@ -11,6 +11,7 @@ from datetime import datetime
 import os
 
 from subsurfer.core.cli.cli import console, print_status
+from subsurfer.core.config import MAX_WEB_CONCURRENCY
 from subsurfer.core.handler.passive_handler import PassiveHandler
 from subsurfer.core.handler.active_handler import ActiveHandler
 from subsurfer.core.handler.web.web_scanner import WebScanner
@@ -214,9 +215,11 @@ class SubSurferController:
         """빠른 포트 스캔용 포트 목록 반환"""
         return [80,81,82,3000,3001,3002,5000,5001,5002,7000,7070,8000,8001,8002,8080,8081,8082,8443,8888,9000,9001,9002,9080,9090]
         
-    async def scan_web_services(self, subdomains: Set[str], ports: List[int] = None) -> Dict:
+    async def scan_web_services(
+        self, subdomains: Set[str], ports: List[int] = None, *, concurrency: int = MAX_WEB_CONCURRENCY
+    ) -> Dict:
         """웹 서비스 스캔"""
-        async with WebScanner(self.target, ports, self.verbose, self.silent) as scanner:
+        async with WebScanner(self.target, ports, self.verbose, self.silent, concurrency=concurrency) as scanner:
             return await scanner.scan(subdomains)
     
     async def scan_takeover(self, subdomains: Set[str]) -> List[Dict]:
