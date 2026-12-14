@@ -30,6 +30,7 @@ from subsurfer.core.handler.passive.dnsarchive import DNSArchiveScanner
 from subsurfer.core.handler.passive.subdomainfinder import SubdomainFinderScanner
 from subsurfer.core.handler.passive.freecampdev import FreecampDevScanner
 from subsurfer.core.handler.passive.merklemap import MerkleMapScanner
+from subsurfer.core.handler.passive.rapiddns import RapidDNSScanner
 
 console = Console()
 
@@ -62,6 +63,7 @@ class PassiveHandler:
             ('SubdomainFinder', SubdomainFinderScanner(self.target, self.silent)),
             ('FreecampDev', FreecampDevScanner(self.target, self.silent)),
             ('MerkleMap', MerkleMapScanner(self.target, self.silent)),
+            ('RapidDNS', RapidDNSScanner(self.target, self.silent)),
         ]
         
     async def collect(self) -> Set[str]:
