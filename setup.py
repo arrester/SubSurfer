@@ -12,6 +12,7 @@ setup(
     packages=find_namespace_packages(include=['subsurfer*']),
     package_data={
         'subsurfer': ['core/config/*.yaml', 'core/handler/takeover/*.json'],
+        'subsurfer.core.results_view': ['index.html', 'style.css', 'app.js', 'logos.svg'],
     },
     include_package_data=True,
     install_requires=[
@@ -51,4 +52,4 @@ setup(
         'Source': 'https://github.com/arrester/subsurfer',
         'Documentation': 'https://github.com/arrester/subsurfer#readme',
     },
-) 
+)

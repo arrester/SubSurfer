@@ -6,7 +6,8 @@ SubSurfer Controller Module
 """
 
 import asyncio
-from typing import Set, Dict, Any, List
+from contextlib import nullcontext
+from typing import Set, Dict, Any, List, Optional, Tuple
 from datetime import datetime
 import os
 
@@ -15,6 +16,7 @@ from subsurfer.core.handler.passive_handler import PassiveHandler
 from subsurfer.core.handler.active_handler import ActiveHandler
 from subsurfer.core.handler.web.web_scanner import WebScanner
 from subsurfer.core.handler.takeover.takeover_handler import TakeoverHandler
+from subsurfer.core.results_view.server import ResultsView, StageResult
 
 class SubSurferController:
     """SubSurfer 메인 컨트롤러"""
@@ -60,10 +62,10 @@ class SubSurferController:
                 os.makedirs(results_dir)
             return os.path.join(results_dir, filename)
         
-    def save_results(self, results: Dict[str, Any], output_path: str) -> None:
+    def save_results(self, results: Dict[str, Any], output_path: str) -> bool:
         """결과 저장"""
         try:
-            os.makedirs(os.path.dirname(output_path), exist_ok=True)
+            os.makedirs(os.path.dirname(output_path) or '.', exist_ok=True)
             
             with open(output_path, "w", encoding="utf-8") as f:
                 # 서브도메인 목록
@@ -105,9 +107,48 @@ class SubSurferController:
                     f.write("SubSurfer - vulnerable-takeover\n")
                     for vuln in results['vulnerable_takeover']:
                         f.write(f"{vuln['domain']} -> {vuln['service']} (CNAME: {vuln['cname']})\n")
+            return True
                 
         except Exception as e:
             console.print(f"[bold red][-][/] Error occurred while saving results: {str(e)}")
+            return False
+
+    async def run_scan(self, ports: List[int] = None, takeover: bool = False,
+                       output: str = None, view: Optional[ResultsView] = None
+                       ) -> Tuple[Dict[str, Any], Optional[str]]:
+        """Run the scan stages and optionally publish each stage to the results view."""
+        def stage(stage_id):
+            return view.stage(stage_id) if view is not None else nullcontext(StageResult())
+
+        with stage('discovery') as discovery:
+            subdomains = await self.collect_subdomains()
+            discovery.data['subdomains'] = subdomains
+
+        with stage('web') as web:
+            services = await self.scan_web_services(subdomains, ports)
+            web.data.update({
+                'web_services': services.get('web_services', {}),
+                'web_servers': services.get('web_servers', set()),
+                'enabled_services': services.get('enabled_services', set()),
+                'all_urls': services.get('all_urls', {}),
+            })
+
+        vulnerable_domains = []
+        if takeover:
+            with stage('takeover') as detection:
+                vulnerable_domains = await self.scan_takeover(subdomains)
+                detection.data['vulnerable_takeover'] = vulnerable_domains
+
+        results = {**discovery.data, **web.data, 'vulnerable_takeover': vulnerable_domains}
+        with stage('save') as saved:
+            output_path = self.get_output_path(output)
+            if self.save_results(results, output_path):
+                saved.data['output_path'] = output_path
+            else:
+                saved.failed = True
+                output_path = None
+
+        return results, output_path
         
     async def collect_subdomains(self) -> Set[str]:
         """서브도메인 수집 실행"""

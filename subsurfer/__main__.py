@@ -5,12 +5,7 @@
 SubSurfer main entry point
 """
 
-from subsurfer.subsurfer import main
-import asyncio
-
-def run_main():
-    """Wrapper function to run the async main"""
-    asyncio.run(main())
+from subsurfer.subsurfer import run_main
 
 if __name__ == "__main__":
-    run_main() 
+    run_main()

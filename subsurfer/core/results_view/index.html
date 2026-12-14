@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Scan results · SubSurfer</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to results</a>
+    <header class="topbar">
+        <div class="shell topbar-inner">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 13.5c3.2 0 4.7-1.6 6-4 1.4-2.6 3-4 5.7-4 2.6 0 4.6 1.5 5.3 3.6-2.6-1.3-5.1-.3-5.1 1.7 0 2 2.4 3 6.1 2.7"/>
+                        <path d="M3 18.1c2.2.1 3.5-.5 5.4-1.3 2.6-1.1 4.3-1.1 7 0 1.8.8 3.4 1.3 5.6 1.3"/>
+                    </svg>
+                </span>
+                SubSurfer
+            </div>
+            <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false">
+                <span class="theme-indicator" aria-hidden="true"></span>
+                Dark theme
+            </button>
+        </div>
+    </header>
+    <main class="shell" id="main">
+        <div class="scan-heading">
+            <div>
+                <p class="eyebrow">Scan results</p>
+                <h1 id="target">Waiting for scan</h1>
+            </div>
+            <p class="scan-status" id="scan-status" role="status" data-status="pending">Connecting</p>
+        </div>
+
+        <section class="panel pipeline" aria-labelledby="pipeline-heading">
+            <div class="panel-heading">
+                <h2 id="pipeline-heading">Scan pipeline</h2>
+                <span class="muted" id="pipeline-progress"></span>
+            </div>
+            <progress id="progress-bar" aria-labelledby="pipeline-heading"></progress>
+            <ol class="stage-list" id="stage-list"></ol>
+        </section>
+
+        <dl class="summary">
+            <div>
+                <dt>Subdomains</dt>
+                <dd id="subdomain-count">—</dd>
+            </div>
+            <div>
+                <dt>Web hosts</dt>
+                <dd id="web-host-count">—</dd>
+            </div>
+            <div>
+                <dt>Web endpoints</dt>
+                <dd id="endpoint-count">—</dd>
+            </div>
+            <div>
+                <dt>Technologies</dt>
+                <dd id="technology-count">—</dd>
+            </div>
+        </dl>
+
+        <div class="results">
+            <section class="panel" aria-labelledby="web-heading">
+                <div class="panel-heading">
+                    <h2 id="web-heading">Web services</h2>
+                </div>
+                <p class="empty" id="web-empty">Waiting for the web service stage.</p>
+                <div class="table-scroll" id="web-table" role="region" aria-labelledby="web-heading" tabindex="0" hidden>
+                    <table class="web-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Endpoint</th>
+                                <th scope="col">Ports</th>
+                                <th scope="col">Detected technologies</th>
+                            </tr>
+                        </thead>
+                        <tbody id="web-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="panel" aria-labelledby="hosts-heading">
+                <div class="panel-heading">
+                    <h2 id="hosts-heading">Discovered hosts</h2>
+                </div>
+                <p class="empty" id="hosts-empty">Waiting for subdomain discovery.</p>
+                <div class="table-scroll" id="hosts-table" role="region" aria-labelledby="hosts-heading" tabindex="0" hidden>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Host</th>
+                                <th scope="col">Classification</th>
+                            </tr>
+                        </thead>
+                        <tbody id="hosts-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <section class="panel findings" id="findings" aria-labelledby="findings-heading" hidden>
+            <div class="panel-heading">
+                <h2 id="findings-heading">Takeover check</h2>
+            </div>
+            <p class="empty" id="findings-empty">Waiting for the takeover check.</p>
+            <div class="table-scroll" id="findings-table" role="region" aria-labelledby="findings-heading" tabindex="0" hidden>
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Host</th>
+                            <th scope="col">Provider</th>
+                            <th scope="col">CNAME</th>
+                            <th scope="col">HTTP status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="findings-rows"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <p class="output-path" id="output-path" hidden>Results saved to <code id="output-file"></code></p>
+        <noscript><p class="empty">Enable JavaScript to view live scan results.</p></noscript>
+    </main>
+</body>
+</html>
