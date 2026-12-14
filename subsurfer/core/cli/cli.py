@@ -96,6 +96,7 @@ def print_usage():
     options_table.add_row("-h, --help", "Show this help message")
     options_table.add_row("-t, --target", "Target domain (e.g. vulnweb.com)")
     options_table.add_row("-o, --output", "Output file to save results")
+    options_table.add_row("--no-view", "Print results in the terminal and exit after the scan")
     options_table.add_row("-v, --verbose", "Increase output verbosity (-v, -vv, -vvv)")
     options_table.add_row("-a, --active", "Enable active scanning (default: passive only)")
     options_table.add_row("-dp, --default-ports", "Scan default ports")

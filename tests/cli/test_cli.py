@@ -1,4 +1,203 @@
+import json
+import socket
+import sys
+import webbrowser
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from subsurfer import subsurfer
 from subsurfer.core.controller.controller import SubSurferController
+
+
+TARGET = "example.test"
+WEB_HOST = "www.example.test"
+OTHER_HOST = "mail.example.test"
+WEB_URL = f"https://{WEB_HOST}"
+SUBDOMAINS = {WEB_HOST, OTHER_HOST}
+WEB_RESULTS = {
+    "web_services": {WEB_URL: {"nginx": {"versions": ["1.26"], "categories": []}}},
+    "web_servers": {WEB_HOST},
+    "enabled_services": {OTHER_HOST},
+    "all_urls": {WEB_HOST: [(WEB_URL, 443)]},
+}
+
+
+@pytest.fixture
+def scan(monkeypatch):
+    monkeypatch.setattr(subsurfer, "get_version_notification", lambda: None)
+    monkeypatch.setattr(subsurfer, "print_banner", Mock())
+    monkeypatch.setattr(SubSurferController, "collect_subdomains", AsyncMock(return_value=SUBDOMAINS))
+    monkeypatch.setattr(SubSurferController, "scan_web_services", AsyncMock(return_value=WEB_RESULTS))
+    monkeypatch.setattr(SubSurferController, "scan_takeover", AsyncMock(return_value=[]))
+
+
+@pytest.fixture
+def forbid_view(monkeypatch):
+    bind = Mock(side_effect=PermissionError("Loopback binding unavailable in test"))
+    browser = Mock(side_effect=AssertionError("The browser should not open"))
+    monkeypatch.setattr(socket.socket, "bind", bind)
+    monkeypatch.setattr(webbrowser, "open", browser)
+    return bind, browser
+
+
+async def run_cli(monkeypatch, output_path, *flags):
+    monkeypatch.setattr(
+        sys, "argv", ["subsurfer", "-t", TARGET, "-o", str(output_path), *flags]
+    )
+    await subsurfer.main()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [
+        ("-pipesub", f"{OTHER_HOST}\n{WEB_HOST}\n"),
+        ("-pipeweb", f"{WEB_URL}:443\n"),
+        ("-pipeact", f"{OTHER_HOST}\n"),
+        ("-pipewsub", f"{WEB_HOST}\n"),
+        ("-pipejson", {
+            "subdomains": SUBDOMAINS,
+            "web_servers": [WEB_HOST],
+            "enabled_services": [OTHER_HOST],
+            "all_urls": {WEB_HOST: [[WEB_URL, 443]]},
+            "vulnerable_takeover": [],
+        }),
+    ],
+)
+async def test_pipeline_output_stays_machine_readable(
+    monkeypatch, tmp_path, capsys, scan, forbid_view, flag, expected
+):
+    bind, browser = forbid_view
+    output_path = tmp_path / "results.txt"
+    await run_cli(monkeypatch, output_path, flag)
+
+    bind.assert_not_called()
+    browser.assert_not_called()
+    actual = capsys.readouterr()
+    assert actual.err == ""
+    if flag == "-pipejson":
+        results = json.loads(actual.out)
+        results["subdomains"] = set(results["subdomains"])
+        assert results == expected
+    else:
+        assert actual.out == expected
+    assert WEB_HOST in output_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_no_view_keeps_terminal_results(monkeypatch, tmp_path, capsys, scan, forbid_view):
+    bind, browser = forbid_view
+    output_path = tmp_path / "results.txt"
+    await run_cli(monkeypatch, output_path, "--no-view")
+
+    bind.assert_not_called()
+    browser.assert_not_called()
+    assert WEB_HOST in capsys.readouterr().out
+    assert WEB_HOST in output_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_view_bind_failure_keeps_terminal_results(monkeypatch, tmp_path, capsys, scan, forbid_view):
+    bind, browser = forbid_view
+    output_path = tmp_path / "results.txt"
+    await run_cli(monkeypatch, output_path)
+
+    bind.assert_called_once()
+    browser.assert_not_called()
+    actual = capsys.readouterr()
+    assert WEB_HOST in actual.out
+    assert "Loopback binding unavailable in test" in actual.err
+    assert WEB_HOST in output_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("takeover", [False, True])
+async def test_default_view_follows_scan(monkeypatch, tmp_path, capsys, scan, takeover):
+    local_url = "http://127.0.0.1:49152/results/"
+    output_path = tmp_path / "results.txt"
+    snapshots = {}
+    view = None
+    closed = False
+
+    def start_view(results_view):
+        nonlocal view
+        view = results_view
+        view.url = local_url
+        return view
+
+    def close_view(results_view, exc_type, exc_value, traceback):
+        nonlocal closed
+        closed = True
+
+    def snapshot():
+        assert not closed
+        return json.loads(view.snapshot())
+
+    async def discover():
+        snapshots["discovery"] = snapshot()
+        return SUBDOMAINS
+
+    async def identify_services(subdomains, ports):
+        assert subdomains == SUBDOMAINS
+        snapshots["web"] = snapshot()
+        return WEB_RESULTS
+
+    async def check_takeover(subdomains):
+        assert subdomains == SUBDOMAINS
+        snapshots["takeover"] = snapshot()
+        return []
+
+    def open_browser(url):
+        snapshots["browser"] = snapshot()
+        return True
+
+    def browser_thread(*, target, args=(), daemon=False, name=None):
+        assert daemon
+        return Mock(start=lambda: target(*args))
+
+    async def wait_for_exit():
+        snapshots["final"] = snapshot()
+
+    browser = Mock(side_effect=open_browser)
+    monkeypatch.setattr(subsurfer.ResultsView, "__enter__", start_view)
+    monkeypatch.setattr(subsurfer.ResultsView, "__exit__", close_view)
+    monkeypatch.setattr(SubSurferController, "collect_subdomains", AsyncMock(side_effect=discover))
+    monkeypatch.setattr(SubSurferController, "scan_web_services", AsyncMock(side_effect=identify_services))
+    monkeypatch.setattr(SubSurferController, "scan_takeover", AsyncMock(side_effect=check_takeover))
+    monkeypatch.setattr(webbrowser, "open", browser)
+    monkeypatch.setattr(subsurfer, "Thread", browser_thread)
+    monkeypatch.setattr(subsurfer, "wait_for_results_view", wait_for_exit)
+
+    flags = ("--takeover",) if takeover else ()
+    await run_cli(monkeypatch, output_path, *flags)
+
+    def stages(snapshot_name):
+        return {stage["id"]: stage["status"] for stage in snapshots[snapshot_name]["stages"]}
+
+    browser.assert_called_once_with(local_url)
+    assert stages("discovery")["discovery"] == "running"
+    assert stages("browser")["discovery"] == "complete"
+    assert stages("browser")["web"] == "pending"
+    assert snapshots["browser"]["results"]["subdomains"] == sorted(SUBDOMAINS)
+    assert stages("web")["web"] == "running"
+    assert snapshots["web"]["results"]["subdomains"] == sorted(SUBDOMAINS)
+    if takeover:
+        assert stages("takeover")["takeover"] == "running"
+        assert stages("takeover")["web"] == "complete"
+        assert snapshots["takeover"]["results"]["web_services"] == WEB_RESULTS["web_services"]
+    else:
+        SubSurferController.scan_takeover.assert_not_awaited()
+        assert "takeover" not in stages("final")
+
+    final = snapshots["final"]
+    assert final["status"] == "complete"
+    assert all(status == "complete" for status in stages("final").values())
+    assert final["results"]["web_services"] == WEB_RESULTS["web_services"]
+    assert final["results"]["output_path"] == str(output_path)
+    assert closed
+    assert capsys.readouterr().out.count(local_url) == len(stages("final")) + 1
+    assert WEB_HOST in output_path.read_text(encoding="utf-8")
 
 
 def test_port_scan_results_display_each_port_once(capsys, tmp_path):

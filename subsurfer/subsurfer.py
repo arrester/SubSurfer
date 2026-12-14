@@ -5,12 +5,33 @@
 SubSurfer - Fast Web Bug Bounty Asset Identification Tool
 """
 
-import sys
+import asyncio
 import json
+import sys
+import webbrowser
+from contextlib import ExitStack
+from threading import Thread
+
 from subsurfer.core.cli.cli import print_banner, print_status, print_usage, console
 from subsurfer.core.cli.parser import parse_args
 from subsurfer.core.controller.controller import SubSurferController
+from subsurfer.core.results_view.server import ResultsView
 from subsurfer.core.utils.version_checker import get_version_notification
+
+
+def open_results_view(url):
+    """Try the default browser. The results URL is already in the terminal."""
+    try:
+        webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        pass
+
+
+async def wait_for_results_view():
+    """Keep completed results available until the CLI is interrupted."""
+    print("Press Ctrl+C to close the results view.", flush=True)
+    await asyncio.Event().wait()
+
 
 async def main():
     """메인 함수"""
@@ -57,63 +78,65 @@ async def main():
     if not is_pipeline:
         print_status(f"Target Domain: {args.target}", "info")
     
-    # 컨트롤러 초기화 및 실행
-    controller = SubSurferController(
-        target=args.target,
-        verbose=0 if is_pipeline else args.verbose,  # 파이프라인 모드에서는 verbose 비활성화
-        active=args.active,
-        silent=is_pipeline  # 파이프라인 모드에서는 silent 모드 활성화
-    )
-    
     if args.active and not is_pipeline:
         print_status("Active scan mode is enabled.", "warning")
-    
-    # 서브도메인 수집
-    all_subdomains = await controller.collect_subdomains()
-    
-    # 포트 범위 설정
-    ports = None
-    if args.default_ports:
-        ports = controller.parse_ports()
-    elif args.fast_ports:
-        ports = controller.get_fast_ports()
-    elif args.port:
-        ports = controller.parse_ports(args.port)
-        
-    # 웹 서비스 스캔
-    web_services = await controller.scan_web_services(all_subdomains, ports)
-    
-    # Takeover 스캔 (옵션)
-    vulnerable_domains = []
-    if args.takeover:
-        vulnerable_domains = await controller.scan_takeover(all_subdomains)
-    
-    # 결과 저장
-    output_path = controller.get_output_path(args.output) if args.output else controller.get_output_path()
-    results_dict = {
-        'subdomains': all_subdomains,
-        'web_services': web_services.get('web_services', {}),
-        'web_servers': web_services.get('web_servers', set()),
-        'enabled_services': web_services.get('enabled_services', set()),
-        'all_urls': web_services.get('all_urls', {}),
-        'vulnerable_takeover': vulnerable_domains
-    }
-    
-    controller.save_results(results_dict, output_path)
-    
-    # 결과 출력 모드 설정
-    output_mode = None
-    if args.pipeweb:
-        output_mode = "web"
-    elif args.pipesub:
-        output_mode = "sub"
-    elif args.pipeact:
-        output_mode = "act"
-    elif args.pipewsub:
-        output_mode = "wsub"
-    elif args.pipejson:
-        output_mode = "json"
-        
+
+    opened_browser = False
+
+    def announce_stage(label, status, url):
+        nonlocal opened_browser
+        print(f"{label} {status}. Results view: {url}", flush=True)
+        if status == 'complete' and not opened_browser:
+            opened_browser = True
+            Thread(target=open_results_view, args=(url,), daemon=True).start()
+
+    with ExitStack() as stack:
+        view = None
+        if not is_pipeline and not args.no_view:
+            try:
+                view = stack.enter_context(ResultsView(args.target, takeover=args.takeover,
+                                                       on_stage_complete=announce_stage))
+            except OSError as error:
+                print(f"Could not start the results view ({error}). Showing terminal results.", file=sys.stderr)
+            else:
+                print(f"Results view: {view.url}", flush=True)
+
+        controller = SubSurferController(
+            target=args.target,
+            verbose=0 if is_pipeline else args.verbose,
+            active=args.active,
+            silent=is_pipeline or (view is not None and not args.verbose),
+        )
+
+        ports = None
+        if args.default_ports:
+            ports = controller.parse_ports()
+        elif args.fast_ports:
+            ports = controller.get_fast_ports()
+        elif args.port:
+            ports = controller.parse_ports(args.port)
+
+        results_dict, output_path = await controller.run_scan(
+            ports=ports, takeover=args.takeover, output=args.output, view=view,
+        )
+
+        if view is None:
+            print_scan_results(controller, args, is_pipeline, results_dict, output_path)
+        elif output_path:
+            print(f"Results saved to: {output_path}", flush=True)
+
+        if not is_pipeline:
+            version_notification = get_version_notification()
+            if version_notification:
+                print()
+                print_status(version_notification, "warning")
+
+        if view is not None:
+            await wait_for_results_view()
+
+
+def print_scan_results(controller, args, is_pipeline, results_dict, output_path):
+    """Print terminal or machine-readable results when the results view is disabled."""
     if args.pipejson:
         json_results = {
             'subdomains': list(results_dict['subdomains']),
@@ -123,25 +146,33 @@ async def main():
             'vulnerable_takeover': results_dict.get('vulnerable_takeover', [])
         }
         print(json.dumps(json_results, indent=None))
-    else:
-        # 기본 결과 출력 (takeover 옵션 여부와 관계없이 항상 출력)
-        controller.print_results(results_dict, output_mode, output_path)
-        
-        # Takeover 취약점 추가 출력 (takeover 옵션이 활성화된 경우)
-        if args.takeover and not is_pipeline:
-            print()
-            print_status("Takeover Result:", "info")
-            if vulnerable_domains:
-                for vuln in vulnerable_domains:
-                    console.print(f"[cyan]{vuln['domain']}[/] -> [yellow]{vuln['service']}[/] (CNAME: [magenta]{vuln['cname']}[/])")
-    
-    # 스캔 완료 후 버전 알림 출력 (파이프라인 모드가 아닐 때만)
-    if not is_pipeline:
-        version_notification = get_version_notification()
-        if version_notification:
-            print()
-            print_status(version_notification, "warning")
+        return
+
+    output_mode = None
+    if args.pipeweb:
+        output_mode = "web"
+    elif args.pipesub:
+        output_mode = "sub"
+    elif args.pipeact:
+        output_mode = "act"
+    elif args.pipewsub:
+        output_mode = "wsub"
+    controller.print_results(results_dict, output_mode, output_path)
+
+    if args.takeover and not is_pipeline:
+        print()
+        print_status("Takeover Result:", "info")
+        for vuln in results_dict['vulnerable_takeover']:
+            console.print(f"[cyan]{vuln['domain']}[/] -> [yellow]{vuln['service']}[/] (CNAME: [magenta]{vuln['cname']}[/])")
+
+
+def run_main():
+    """Run the async CLI and close the results view on Ctrl+C."""
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+
 
 if __name__ == "__main__":
-    import asyncio
-    asyncio.run(main())
+    run_main()
