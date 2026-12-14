@@ -23,6 +23,12 @@ WEB_RESULTS = {
     "web_servers": {WEB_HOST},
     "enabled_services": {OTHER_HOST},
     "all_urls": {WEB_HOST: [(WEB_URL, 443)]},
+    "cloud_endpoints": [{
+        "provider": "AWS",
+        "service": "Amazon S3",
+        "endpoint": "images.s3.amazonaws.com",
+        "sources": ["page-link"],
+    }],
 }
 
 
@@ -64,6 +70,7 @@ async def run_cli(monkeypatch, output_path, *flags):
             "web_servers": [WEB_HOST],
             "enabled_services": [OTHER_HOST],
             "all_urls": {WEB_HOST: [[WEB_URL, 443]]},
+            "cloud_endpoints": WEB_RESULTS["cloud_endpoints"],
             "vulnerable_takeover": [],
         }),
     ],
@@ -197,6 +204,7 @@ async def test_default_view_follows_scan(monkeypatch, tmp_path, capsys, scan, ta
     assert final["status"] == "complete"
     assert all(status == "complete" for status in stages("final").values())
     assert final["results"]["web_services"] == WEB_RESULTS["web_services"]
+    assert final["results"]["cloud_endpoints"] == WEB_RESULTS["cloud_endpoints"]
     assert final["results"]["output_path"] == str(output_path)
     assert closed
     assert capsys.readouterr().out.count(local_url) == len(stages("final")) + 1

@@ -144,6 +144,7 @@ def print_scan_results(controller, args, is_pipeline, results_dict, output_path)
             'web_servers': list(results_dict['web_servers']),
             'enabled_services': list(results_dict['enabled_services']),
             'all_urls': {k: list(v) for k, v in results_dict['all_urls'].items()},
+            'cloud_endpoints': results_dict['cloud_endpoints'],
             'vulnerable_takeover': results_dict.get('vulnerable_takeover', [])
         }
         print(json.dumps(json_results, indent=None))

@@ -47,6 +47,7 @@ async def test_scan_limits_workers(monkeypatch, options, target_count, expected_
         'web_servers': set(),
         'enabled_services': set(),
         'all_urls': {},
+        'cloud_endpoints': [],
     }
 
 

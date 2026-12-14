@@ -207,6 +207,24 @@ function renderWeb(results, ready, failed) {
     renderTable("web", rows, message);
 }
 
+function renderCloudEndpoints(results) {
+    const endpoints = results.cloud_endpoints || [];
+    element("cloud-endpoints").hidden = endpoints.length === 0;
+
+    const rows = document.createDocumentFragment();
+    for (const finding of endpoints) {
+        const row = create("tr");
+        row.append(
+            create("td", "hostname", finding.endpoint),
+            create("td", null, finding.provider),
+            create("td", null, finding.service),
+            create("td", null, finding.sources.join(", "))
+        );
+        rows.append(row);
+    }
+    element("cloud-rows").replaceChildren(rows);
+}
+
 function renderFindings(results, stage, failed) {
     element("findings").hidden = !stage;
     if (!stage) {
@@ -242,6 +260,7 @@ function render(state) {
     const failed = state.status === "failed";
     renderHosts(state.results, stages.get("discovery")?.status === "complete", failed);
     renderWeb(state.results, stages.get("web")?.status === "complete", failed);
+    renderCloudEndpoints(state.results);
     renderFindings(state.results, stages.get("takeover"), failed);
 
     const outputPath = state.results.output_path;
