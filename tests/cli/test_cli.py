@@ -2,11 +2,14 @@ import json
 import socket
 import sys
 import webbrowser
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
 from subsurfer import subsurfer
+from subsurfer.core.cli.parser import create_parser
+from subsurfer.core.config import MAX_WEB_CONCURRENCY
+from subsurfer.core.controller import controller
 from subsurfer.core.controller.controller import SubSurferController
 
 
@@ -138,7 +141,7 @@ async def test_default_view_follows_scan(monkeypatch, tmp_path, capsys, scan, ta
         snapshots["discovery"] = snapshot()
         return SUBDOMAINS
 
-    async def identify_services(subdomains, ports):
+    async def identify_services(subdomains, ports, *, concurrency):
         assert subdomains == SUBDOMAINS
         snapshots["web"] = snapshot()
         return WEB_RESULTS
@@ -227,3 +230,34 @@ def test_port_scan_results_display_each_port_once(capsys, tmp_path):
     controller.save_results(results, str(output_path))
     saved_lines = output_path.read_text(encoding="utf-8").splitlines()
     assert [line for line in saved_lines if line.startswith('https://')] == expected_urls
+
+
+@pytest.mark.parametrize('value', ['0', '-1', str(MAX_WEB_CONCURRENCY + 1), '1.5', 'invalid'])
+def test_invalid_web_concurrency(value, capsys):
+    with pytest.raises(SystemExit) as error:
+        create_parser().parse_args(['--web-concurrency', value])
+
+    assert error.value.code == 2
+    assert 'argument --web-concurrency' in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('args', 'concurrency'), [
+    ([], MAX_WEB_CONCURRENCY),
+    (['--web-concurrency', '1'], 1),
+])
+async def test_web_concurrency_reaches_scanner(monkeypatch, tmp_path, args, concurrency):
+    subdomains = {'www.example.com'}
+    scan = AsyncMock(return_value={})
+    scanner = MagicMock()
+    scanner.return_value.__aenter__.return_value.scan = scan
+    monkeypatch.setattr(controller, 'WebScanner', scanner)
+    monkeypatch.setattr(controller.SubSurferController, 'collect_subdomains', AsyncMock(return_value=subdomains))
+    monkeypatch.setattr(sys, 'argv', [
+        'subsurfer', '-t', 'example.com', '-pipejson', '-o', str(tmp_path / 'results.txt'), *args
+    ])
+
+    await subsurfer.main()
+
+    scanner.assert_called_once_with('example.com', None, 0, True, concurrency=concurrency)
+    scan.assert_awaited_once_with(subdomains)

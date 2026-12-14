@@ -5,11 +5,13 @@
 """
 import asyncio
 import aiohttp
-from typing import Dict, Set, List, Tuple, Optional
+from typing import Dict, Set, List, Tuple
 import random
 from rich.console import Console
 import warnings
 import socket
+
+from subsurfer.core.config import MAX_WEB_CONCURRENCY
 
 # Wappalyzer 로드 시도
 try:
@@ -29,19 +31,25 @@ console = Console()
 class WebScanner:
     """웹 서비스 스캐너"""
     
-    def __init__(self, domain: str, ports: List[int] = None, verbose: int = 0, silent: bool = False):
+    def __init__(self, domain: str, ports: List[int] = None, verbose: int = 0, silent: bool = False,
+                 *, concurrency: int = MAX_WEB_CONCURRENCY):
         """
         Args:
             domain (str): 대상 도메인
             ports (List[int]): 스캔할 포트 목록
             verbose (int): verbose 레벨
             silent (bool): 상태 메시지 출력 여부
+            concurrency (int): 동시에 스캔할 최대 서브도메인 수
         """
+        if not isinstance(concurrency, int) or not 1 <= concurrency <= MAX_WEB_CONCURRENCY:
+            raise ValueError(f"Web concurrency must be an integer from 1 to {MAX_WEB_CONCURRENCY}")
+
         self.domain = domain
         self.ports = ports  # 포트가 지정된 경우 그대로 사용
         self.default_ports = [80, 443]  # 기본 포트는 별도 저장
         self.verbose = verbose  # verbose 저장
         self.silent = silent  # silent 모드 저장
+        self.concurrency = concurrency
         self.wappalyzer = None
         if HAS_WAPPALYZER:
             try:
@@ -97,7 +105,7 @@ class WebScanner:
                         self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
                         self.all_urls[subdomain].append((url, port))
                     return True, url, analysis
-                except:
+                except Exception:
                     pass
 
             # Wappalyzer 사용 불가 또는 실패 시 webtech fallback
@@ -110,7 +118,7 @@ class WebScanner:
                         self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
                         self.all_urls[subdomain].append((url, port))
                     return True, url, analysis
-                except:
+                except Exception:
                     pass
 
             # Wappalyzer, webtech 모두 사용 불가 시 HTTP 연결 여부만 확인
@@ -122,7 +130,7 @@ class WebScanner:
                                 self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
                                 self.all_urls[subdomain].append((url, port))
                             return True, url, {}
-                except:
+                except Exception:
                     pass
 
         return False, "", {}
@@ -171,34 +179,28 @@ class WebScanner:
     async def scan(self, subdomains: Set[str]) -> Dict[str, Dict]:
         """모든 서브도메인 스캔"""
         web_services = {}
-        
-        # 동시 실행할 최대 작업 수 제한
-        semaphore = asyncio.Semaphore(50)  # 동시에 50개까지 실행
-        
-        async def scan_with_semaphore(subdomain: str):
-            """세마포어를 사용한 스캔"""
-            async with semaphore:
+        pending_subdomains = iter(subdomains)
+
+        async def scan_worker():
+            """공유 이터레이터에서 다음 서브도메인을 가져와 스캔"""
+            for subdomain in pending_subdomains:
                 try:
                     if not self.silent:
                         console.print(f"[bold blue][*][/] [white]Scanning: {subdomain}[/]")
-                    return await self.scan_subdomain(subdomain)
+                    web_services.update(await self.scan_subdomain(subdomain))
                 except Exception as e:
                     if not self.silent:
                         console.print(f"[bold red][-][/] [white]{subdomain} Error during scanning: {str(e)}[/]")
-                    return {}
-        
-        # 모든 서브도메인에 대해 동시에 스캔 실행
-        tasks = [scan_with_semaphore(subdomain) for subdomain in subdomains]
-        results = await asyncio.gather(*tasks)
-        
-        # 결과 취합
-        for result in results:
-            if result:
-                web_services.update(result)
-                
+
+        worker_count = min(self.concurrency, len(subdomains))
+        if worker_count == 1:
+            await scan_worker()
+        elif worker_count > 1:
+            await asyncio.gather(*(scan_worker() for _ in range(worker_count)))
+
         return {
             'web_services': web_services,
             'web_servers': self.web_servers,
             'enabled_services': self.enabled_services,
             'all_urls': self.all_urls  # 포트 스캔 결과 포함
-        } 
+        }

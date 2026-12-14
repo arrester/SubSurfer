@@ -52,6 +52,9 @@ CLI는 스캔 시작 시와 각 단계가 끝날 때 로컬 결과 URL을 출력
 `subsurfer -t vulnweb.com -dp` # 기본 포트 <br>
 `subsurfer -t vulnweb.com -p 80,443,8080-8090` # 사용자 정의 포트
 
+<b>웹 스캔 동시 실행 수</b><br>
+웹 스캔은 기본적으로 최대 50개의 작업을 동시에 실행하며, 대상 서브도메인 수가 적으면 그 수만큼만 실행합니다. 각 서브도메인의 포트와 프로토콜은 순서대로 확인합니다. `--web-concurrency N`(1–50)으로 동시 실행 수를 줄이거나, `--web-concurrency 1`로 서브도메인을 하나씩 스캔할 수 있습니다.
+
 <b>파이프라인 출력</b><br>
 `subsurfer -t vulnweb.com -pipeweb` # 웹 서버 결과만 출력 <br>
 `subsurfer -t vulnweb.com -pipesub` # 서브도메인 결과만 출력

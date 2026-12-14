@@ -52,6 +52,9 @@ Use `subsurfer -t vulnweb.com --no-view` for terminal output or a `-pipe*` flag 
 `subsurfer -t vulnweb.com -dp` # Default Port <br>
 `subsurfer -t vulnweb.com -p 80,443,8080-8090` # Custom ports
 
+<b>Web Scan Concurrency</b><br>
+The web scan uses up to 50 workers by default and starts only as many as there are subdomains. Each worker checks a subdomain's ports and protocols in order. Use `--web-concurrency N` (1–50) to lower the limit, or `--web-concurrency 1` to scan subdomains sequentially.
+
 <b>Pipeline Output</b><br>
 `subsurfer -t vulnweb.com -pipeweb` # Output only web server <br>
 `subsurfer -t vulnweb.com -pipesub` # Output only subdomain results

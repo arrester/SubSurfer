@@ -118,6 +118,7 @@ async def main():
 
         results_dict, output_path = await controller.run_scan(
             ports=ports, takeover=args.takeover, output=args.output, view=view,
+            web_concurrency=args.web_concurrency,
         )
 
         if view is None:

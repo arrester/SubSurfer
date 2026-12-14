@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import os
 
 from subsurfer.core.cli.cli import console, print_status
+from subsurfer.core.config import MAX_WEB_CONCURRENCY
 from subsurfer.core.handler.passive_handler import PassiveHandler
 from subsurfer.core.handler.active_handler import ActiveHandler
 from subsurfer.core.handler.web.web_scanner import WebScanner
@@ -122,7 +123,8 @@ class SubSurferController:
             return False
 
     async def run_scan(self, ports: List[int] = None, takeover: bool = False,
-                       output: str = None, view: Optional[ResultsView] = None
+                       output: str = None, view: Optional[ResultsView] = None,
+                       *, web_concurrency: int = MAX_WEB_CONCURRENCY
                        ) -> Tuple[Dict[str, Any], Optional[str]]:
         """Run the scan stages and optionally publish each stage to the results view."""
         def stage(stage_id):
@@ -133,7 +135,7 @@ class SubSurferController:
             discovery.data['subdomains'] = subdomains
 
         with stage('web') as web:
-            services = await self.scan_web_services(subdomains, ports)
+            services = await self.scan_web_services(subdomains, ports, concurrency=web_concurrency)
             web.data.update({
                 'web_services': services.get('web_services', {}),
                 'web_servers': services.get('web_servers', set()),
@@ -263,9 +265,11 @@ class SubSurferController:
         """빠른 포트 스캔용 포트 목록 반환"""
         return [80,81,82,3000,3001,3002,5000,5001,5002,7000,7070,8000,8001,8002,8080,8081,8082,8443,8888,9000,9001,9002,9080,9090]
         
-    async def scan_web_services(self, subdomains: Set[str], ports: List[int] = None) -> Dict:
+    async def scan_web_services(
+        self, subdomains: Set[str], ports: List[int] = None, *, concurrency: int = MAX_WEB_CONCURRENCY
+    ) -> Dict:
         """웹 서비스 스캔"""
-        async with WebScanner(self.target, ports, self.verbose, self.silent) as scanner:
+        async with WebScanner(self.target, ports, self.verbose, self.silent, concurrency=concurrency) as scanner:
             return await scanner.scan(subdomains)
     
     async def scan_takeover(self, subdomains: Set[str]) -> List[Dict]:

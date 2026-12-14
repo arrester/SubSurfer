@@ -1,1 +1,1 @@
-# Empty file to make the directory a Python package
+MAX_WEB_CONCURRENCY = 50
