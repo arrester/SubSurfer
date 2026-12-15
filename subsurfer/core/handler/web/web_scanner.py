@@ -5,15 +5,19 @@
 """
 import asyncio
 import aiohttp
-from typing import Any, Dict, Set, List, Tuple, Mapping
+import errno
+from typing import Any, Dict, Set, List, Tuple, Mapping, Optional
 from itertools import chain
 import random
+import re
 from rich.console import Console
 import warnings
 import socket
+from yarl import URL
 
 from subsurfer.core.config import MAX_WEB_CONCURRENCY
 from subsurfer.core.handler.passive.cloud_endpoints import CloudEndpointDetector
+from subsurfer.core.handler.web.request_pacer import HostUnavailable, RequestPacer
 
 # Wappalyzer 로드 시도
 try:
@@ -30,20 +34,19 @@ try:
 except Exception:
     HAS_WEBTECH = False
 
-if HAS_WEBTECH:
-    class _WebTechWithCloudEvidence(webtech.WebTech):
-        def __init__(self, observe_response):
-            super().__init__(options={'json': True})
-            self._observe_response = observe_response
+_BLOCK_PAGE_TITLE = re.compile(
+    r'<title\b[^>]*>\s*(?:access denied|request blocked|too many requests|403 forbidden)\s*</title>',
+    re.IGNORECASE,
+)
+_HTML_PREFIX_SIZE = 8192
+_MAX_REDIRECTS = 10
 
-        def perform(self, target):
-            try:
-                data = target.data
-                headers = {name: value[0] for name, value in data['headers'].items()}
-                self._observe_response(data['url'], headers, data['html'])
-            except (AttributeError, KeyError, TypeError):
-                pass
-            return super().perform(target)
+
+async def _reject_automatic_retry(session, context, params):
+    # Each hop has its own paced GET. Stop aiohttp from resending a failed GET within that hop.
+    if getattr(context, 'headers_sent', False):
+        raise ConnectionResetError(errno.ECONNRESET, 'Web request was interrupted')
+    context.headers_sent = True
 
 console = Console()
 class WebScanner:
@@ -68,6 +71,7 @@ class WebScanner:
         self.verbose = verbose  # verbose 저장
         self.silent = silent  # silent 모드 저장
         self.concurrency = concurrency
+        self._pacer = RequestPacer(concurrency)
         self.wappalyzer = None
         if HAS_WAPPALYZER:
             try:
@@ -87,8 +91,11 @@ class WebScanner:
         
     async def __aenter__(self):
         """비동기 컨텍스트 매니저 진입"""
+        self._pacer = RequestPacer(self.concurrency)
         connector = aiohttp.TCPConnector(ssl=False)  # SSL 검증 비활성화
-        self.session = aiohttp.ClientSession(connector=connector)
+        trace = aiohttp.TraceConfig()
+        trace.on_request_headers_sent.append(_reject_automatic_retry)
+        self.session = aiohttp.ClientSession(connector=connector, trace_configs=[trace])
         return self
         
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -108,63 +115,108 @@ class WebScanner:
             # Inventory errors must not change the web service result or trigger a retry.
             pass
         
+    def _analyze_response(self, response, html: str, *, is_html: bool, wt=None) -> Optional[Dict]:
+        url = str(response.url)
+        if self.wappalyzer:
+            try:
+                webpage = WebPage(url, html=html, headers=response.headers)
+                analysis = self.wappalyzer.analyze_with_versions_and_categories(webpage)
+                self._observe_cloud_response(url, response.headers, html, webpage.parsed_html)
+                return analysis
+            except Exception:
+                pass
+
+        if HAS_WEBTECH and is_html:
+            if wt is None:
+                wt = webtech.WebTech(options={'json': True})
+            target = webtech.target.Target()
+            target.data.update(
+                url=url,
+                html=html,
+                headers={name.lower(): (value, name) for name, value in response.headers.items()},
+                cookies={name: cookie.value for name, cookie in response.cookies.items()},
+            )
+            target.parse_html_page()
+            self._observe_cloud_response(url, response.headers, html)
+            return self._parse_webtech_report(wt.perform(target))
+
+        if not self.wappalyzer and not HAS_WEBTECH:
+            self._observe_cloud_response(url, response.headers)
+            return {}
+
+        return None
+
+    async def _probe(self, url: URL) -> Optional[Dict]:
+        wt = webtech.WebTech(options={'json': True}) if HAS_WEBTECH and not self.wappalyzer else None
+        headers = None
+        if wt is not None:
+            headers = {'User-Agent': wt.USER_AGENT}
+        elif not self.wappalyzer:
+            headers = {'User-Agent': self._get_random_user_agent()}
+        timeout = aiohttp.ClientTimeout(total=wt.timeout if wt is not None else 2)
+
+        for _ in range(_MAX_REDIRECTS):
+            host = url.host
+            if not host:
+                return None
+            async with self._pacer.request(host):
+                async with self.session.get(url, headers=headers, timeout=timeout, ssl=False,
+                                            allow_redirects=False) as response:
+                    status = response.status
+                    challenge = response.headers.get('cf-mitigated', '').lower() == 'challenge'
+                    if status in (403, 429) or challenge:
+                        self._pacer.record_signal(host, immediate=status == 429 or challenge)
+                        self._observe_cloud_response(str(response.url), response.headers)
+                        return {}
+
+                    location = response.headers.get('Location') or response.headers.get('URI')
+                    if status in (301, 302, 303, 307, 308) and location:
+                        self._observe_cloud_response(str(response.url), response.headers)
+                        url = URL(str(response.url)).join(URL(location))
+                        if url.scheme not in ('http', 'https'):
+                            return None
+                        continue
+
+                    is_html = response.headers.get('Content-Type', '').lower().startswith('text/html')
+                    html = ''
+                    if self.wappalyzer or (HAS_WEBTECH and is_html):
+                        html = await response.text()
+                    elif is_html:
+                        prefix = await response.content.read(_HTML_PREFIX_SIZE)
+                        html = prefix.decode(errors='replace')
+
+                    if _BLOCK_PAGE_TITLE.search(html[:_HTML_PREFIX_SIZE]):
+                        self._pacer.record_signal(host, immediate=True)
+                        self._observe_cloud_response(str(response.url), response.headers)
+                        return {}
+
+                    if status < 500:
+                        self._pacer.record_response()
+                    return self._analyze_response(response, html, is_html=is_html, wt=wt)
+
+        return None
+
     async def check_web_server(self, subdomain: str, port: int = None) -> Tuple[bool, str, Dict]:
         """웹 서버 여부 확인"""
-        headers = {'User-Agent': self._get_random_user_agent()}
-        protocols = ['https', 'http']
-
-        for protocol in protocols:
+        for protocol in ('https', 'http'):
             url = f"{protocol}://{subdomain}"
             if port and port not in [80, 443]:
                 url = f"{url}:{port}"
 
-            # Wappalyzer 우선 시도
-            if self.wappalyzer:
-                try:
-                    webpage = await WebPage.new_from_url_async(
-                        url,
-                        verify=False,
-                        timeout=2,
-                        aiohttp_client_session=self.session
-                    )
-                    analysis = self.wappalyzer.analyze_with_versions_and_categories(webpage)
-                    self._observe_cloud_response(
-                        webpage.url, webpage.headers, webpage.html, webpage.parsed_html
-                    )
-                    if port:
-                        self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
-                        self.all_urls[subdomain].append((url, port))
-                    return True, url, analysis
-                except Exception:
-                    pass
+            try:
+                analysis = await self._probe(URL(url))
+            except HostUnavailable:
+                break
+            except Exception as error:
+                if (isinstance(error, (ConnectionResetError, aiohttp.ServerDisconnectedError)) or
+                        getattr(error, 'errno', None) == errno.ECONNRESET):
+                    self._pacer.record_signal()
+                continue
 
-            # Wappalyzer 사용 불가 또는 실패 시 webtech fallback
-            if HAS_WEBTECH:
-                try:
-                    wt = _WebTechWithCloudEvidence(self._observe_cloud_response)
-                    report = wt.start_from_url(url)
-                    analysis = self._parse_webtech_report(report)
-                    if port:
-                        self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
-                        self.all_urls[subdomain].append((url, port))
-                    return True, url, analysis
-                except Exception:
-                    pass
-
-            # Wappalyzer, webtech 모두 사용 불가 시 HTTP 연결 여부만 확인
-            if not self.wappalyzer and not HAS_WEBTECH:
-                try:
-                    async with self.session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=2), ssl=False) as resp:
-                        if resp.status:
-                            for redirect in resp.history:
-                                self._observe_cloud_response(str(redirect.url), redirect.headers)
-                            self._observe_cloud_response(str(resp.url), resp.headers)
-                            if port:
-                                self.all_urls[subdomain] = self.all_urls.get(subdomain, [])
-                                self.all_urls[subdomain].append((url, port))
-                            return True, url, {}
-                except Exception:
-                    pass
+            if analysis is not None:
+                if port:
+                    self.all_urls.setdefault(subdomain, []).append((url, port))
+                return True, url, analysis
 
         return False, "", {}
 
@@ -199,6 +251,8 @@ class WebScanner:
             console.print(f"[bold blue][*][/] Scanning ports for {subdomain}: {scan_ports}")
         
         for port in scan_ports:
+            if self._pacer.is_blocked(subdomain):
+                break
             is_web, url, analysis = await self.check_web_server(subdomain, port)
             if is_web:
                 self.web_servers.add(subdomain)
@@ -211,6 +265,7 @@ class WebScanner:
         
     async def scan(self, subdomains: Set[str]) -> Dict[str, Any]:
         """모든 서브도메인 스캔"""
+        self._pacer = RequestPacer(self.concurrency)
         web_services = {}
         self._cloud_endpoints.observe_dns(chain((self.domain,), subdomains))
         pending_subdomains = iter(subdomains)

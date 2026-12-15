@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -27,8 +28,10 @@ async def test_wappalyzer_adds_inventory_from_dns_and_existing_response(scanner,
         html=html,
         parsed_html=BeautifulSoup(html, 'html.parser'),
     )
-    fetch = AsyncMock(return_value=webpage)
-    monkeypatch.setattr(web_scanner, 'WebPage', SimpleNamespace(new_from_url_async=fetch), raising=False)
+    response = SimpleNamespace(status=200, url=webpage.url, headers=webpage.headers, text=AsyncMock(return_value=html))
+    scanner.session.get.return_value = AsyncMock(__aenter__=AsyncMock(return_value=response))
+    make_webpage = Mock(return_value=webpage)
+    monkeypatch.setattr(web_scanner, 'WebPage', make_webpage, raising=False)
     analysis = {'Example': {'versions': [], 'categories': []}}
     scanner.wappalyzer = SimpleNamespace(analyze_with_versions_and_categories=Mock(return_value=analysis))
 
@@ -43,38 +46,46 @@ async def test_wappalyzer_adds_inventory_from_dns_and_existing_response(scanner,
         'inventoryacct.blob.core.windows.net': ['response-header'],
         'storage.googleapis.com/archive-assets': ['page-link'],
     }
-    fetch.assert_awaited_once_with(
-        f'https://{subdomain}', verify=False, timeout=2, aiohttp_client_session=scanner.session
-    )
-    scanner.session.get.assert_not_called()
+    make_webpage.assert_called_once_with(webpage.url, html=html, headers=webpage.headers)
+    scanner.session.get.assert_called_once()
+    assert str(scanner.session.get.call_args.args[0]) == f'https://{subdomain}'
     scanner._is_host_active.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_webtech_uses_existing_request_for_cloud_inventory(scanner, monkeypatch):
+@pytest.mark.parametrize('wappalyzer_fails', [False, True])
+async def test_webtech_uses_existing_request_for_cloud_inventory(scanner, monkeypatch, wappalyzer_fails):
     if not hasattr(web_scanner, 'webtech'):
         pytest.skip('WebTech is unavailable')
     monkeypatch.setattr(web_scanner, 'HAS_WEBTECH', True)
+    if wappalyzer_fails:
+        monkeypatch.setattr(web_scanner, 'WebPage', Mock(), raising=False)
+        scanner.wappalyzer = SimpleNamespace(
+            analyze_with_versions_and_categories=Mock(side_effect=RuntimeError('Analysis failed')),
+        )
 
     def initialize(instance, options):
         instance.timeout = 10
         instance.USER_AGENT = 'SubSurfer test'
-        instance.auto_fallback = False
 
     monkeypatch.setattr(web_scanner.webtech.WebTech, '__init__', initialize)
     monkeypatch.setattr(
         web_scanner.webtech.WebTech, 'perform',
         lambda instance, target: {'tech': [{'name': 'Example', 'version': '1.0'}]},
     )
-    fetch = Mock(return_value=SimpleNamespace(
+    response = SimpleNamespace(
+        status=200,
+        url='https://site.example.test',
         headers=CaseInsensitiveDict({
             'Content-Type': 'text/html',
             'Content-Location': 'https://staticacct.blob.core.windows.net',
         }),
-        text='<a href="https://published-assets.s3.amazonaws.com/item">File</a>',
+        text=AsyncMock(return_value='<a href="https://published-assets.s3.amazonaws.com/item">File</a>'),
         cookies={},
-    ))
-    monkeypatch.setattr(web_scanner.webtech.target, 'get', fetch)
+    )
+    scanner.session.get.return_value = AsyncMock(__aenter__=AsyncMock(return_value=response))
+    sync_fetch = Mock(side_effect=AssertionError('WebTech must reuse the async fetch'))
+    monkeypatch.setattr(web_scanner.webtech.target, 'get', sync_fetch)
 
     results = await scanner.scan({'site.example.test'})
 
@@ -85,11 +96,12 @@ async def test_webtech_uses_existing_request_for_cloud_inventory(scanner, monkey
         'published-assets.s3.amazonaws.com': ['page-link'],
         'staticacct.blob.core.windows.net': ['response-header'],
     }
-    fetch.assert_called_once_with(
-        'https://site.example.test', headers={'User-Agent': 'SubSurfer test'},
-        cookies={}, verify=False, allow_redirects=True, timeout=10,
-    )
-    scanner.session.get.assert_not_called()
+    scanner.session.get.assert_called_once()
+    assert str(scanner.session.get.call_args.args[0]) == 'https://site.example.test'
+    expected_headers = None if wappalyzer_fails else {'User-Agent': 'SubSurfer test'}
+    assert scanner.session.get.call_args.kwargs['headers'] == expected_headers
+    response.text.assert_awaited_once()
+    sync_fetch.assert_not_called()
     scanner._is_host_active.assert_not_called()
 
 
@@ -99,13 +111,23 @@ async def test_http_fallback_uses_headers_without_reading_body(scanner):
         status=200,
         url='https://site.example.test',
         headers={'Link': '<https://storage.googleapis.com/public-assets/img.png>; rel="preload"'},
-        history=(SimpleNamespace(
-            url='https://site.example.test/old',
-            headers={'Link': '<https://redirect-assets.s3.amazonaws.com>; rel="preconnect"'},
-        ),),
         text=AsyncMock(),
     )
-    scanner.session.get.return_value = AsyncMock(__aenter__=AsyncMock(return_value=response))
+    redirect = SimpleNamespace(
+        status=302,
+        url='https://site.example.test',
+        headers={
+            'Location': '/new',
+            'Link': '<https://redirect-assets.s3.amazonaws.com>; rel="preconnect"',
+        },
+    )
+    responses = iter((redirect, response))
+
+    @asynccontextmanager
+    async def get(url, **kwargs):
+        yield next(responses)
+
+    scanner.session.get.side_effect = get
 
     results = await scanner.scan({'site.example.test'})
 
@@ -114,6 +136,8 @@ async def test_http_fallback_uses_headers_without_reading_body(scanner):
         'redirect-assets.s3.amazonaws.com': ['response-header'],
         'storage.googleapis.com/public-assets': ['response-header'],
     }
-    scanner.session.get.assert_called_once()
+    assert [str(call.args[0]) for call in scanner.session.get.call_args_list] == [
+        'https://site.example.test', 'https://site.example.test/new',
+    ]
     response.text.assert_not_awaited()
     scanner._is_host_active.assert_not_called()
