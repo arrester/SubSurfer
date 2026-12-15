@@ -28,7 +28,7 @@ def get_current_version():
             from subsurfer import __version__
             return __version__
         except (ImportError, AttributeError):
-            return "1.5.0"  # 기본 버전
+            return "1.5.1"  # 기본 버전
 
 def run_async_check():
     """비동기 함수를 동기적으로 실행하는 래퍼"""
