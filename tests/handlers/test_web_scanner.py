@@ -105,7 +105,7 @@ async def test_scan_reuses_default_port_result_and_keeps_port_records():
     @asynccontextmanager
     async def get(url, **kwargs):
         requested_urls.append(url)
-        yield SimpleNamespace(url=url, headers={}, history=())
+        yield SimpleNamespace(url=url, status=200, headers={})
 
     scanner.session = SimpleNamespace(get=get)
 
