@@ -41,9 +41,9 @@ pip install subsurfer
 <b>Basic Scan</b><br>
 `subsurfer -t vulnweb.com`
 
-The CLI prints a local results URL at startup and after each stage. Your browser opens once when discovery finishes, and the page updates as later stages publish their results. Use the theme toggle to switch from light to dark gray. Press `Ctrl+C` when you're done viewing the results. The text results file remains available after the local server closes.
+The CLI prints scan progress and results in the terminal, along with a local results URL at startup and after each stage. Your browser opens once when discovery finishes, and the page updates as later stages publish their results. Use the theme toggle to switch from light to dark gray. Press `Ctrl+C` when you're done viewing the results. The text results file remains available after the local server closes.
 
-Use `subsurfer -t vulnweb.com --no-view` for terminal output or a `-pipe*` flag for machine-readable output.
+Use `subsurfer -t vulnweb.com --no-view` to skip the results view and exit after the scan, or a `-pipe*` flag for machine-readable output.
 
 <b>Enable Active Scanning</b><br>
 `subsurfer -t vulnweb.com -a`

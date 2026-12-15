@@ -105,7 +105,7 @@ async def main():
             target=args.target,
             verbose=0 if is_pipeline else args.verbose,
             active=args.active,
-            silent=is_pipeline or (view is not None and not args.verbose),
+            silent=is_pipeline,
         )
 
         ports = None
@@ -121,10 +121,7 @@ async def main():
             web_concurrency=args.web_concurrency,
         )
 
-        if view is None:
-            print_scan_results(controller, args, is_pipeline, results_dict, output_path)
-        elif output_path:
-            print(f"Results saved to: {output_path}", flush=True)
+        print_scan_results(controller, args, is_pipeline, results_dict, output_path)
 
         if not is_pipeline:
             version_notification = get_version_notification()
@@ -137,7 +134,7 @@ async def main():
 
 
 def print_scan_results(controller, args, is_pipeline, results_dict, output_path):
-    """Print terminal or machine-readable results when the results view is disabled."""
+    """Print terminal or machine-readable results."""
     if args.pipejson:
         json_results = {
             'subdomains': list(results_dict['subdomains']),

@@ -11,6 +11,7 @@ from subsurfer.core.cli.parser import create_parser
 from subsurfer.core.config import MAX_WEB_CONCURRENCY
 from subsurfer.core.controller import controller
 from subsurfer.core.controller.controller import SubSurferController
+from subsurfer.core.handler.web import web_scanner
 
 
 TARGET = "example.test"
@@ -119,6 +120,104 @@ async def test_view_bind_failure_keeps_terminal_results(monkeypatch, tmp_path, c
     assert WEB_HOST in actual.out
     assert "Loopback binding unavailable in test" in actual.err
     assert WEB_HOST in output_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_default_view_keeps_terminal_output(monkeypatch, tmp_path, capsys):
+    local_url = "http://127.0.0.1:49152/results/"
+    output_path = tmp_path / "results.txt"
+    port_url = f"{WEB_URL}:80"
+    analysis = WEB_RESULTS["web_services"][WEB_URL]
+    takeover = {
+        "domain": OTHER_HOST,
+        "service": "Example service",
+        "cname": "unclaimed.example.test",
+        "vulnerable": True,
+    }
+    captured = {}
+
+    async def discover():
+        captured["discovery"] = capsys.readouterr().out
+        return SUBDOMAINS
+
+    passive_handler = controller.PassiveHandler
+
+    def make_passive_handler(target, silent):
+        handler = passive_handler(target, silent=silent)
+        handler.scanners = [("crt.sh", Mock(scan=discover))]
+        return handler
+
+    async def enter_scanner(scanner):
+        return scanner
+
+    async def check_web_server(scanner, subdomain, port):
+        captured[subdomain] = capsys.readouterr().out
+        if subdomain == WEB_HOST:
+            scanner.all_urls[subdomain] = [(port_url, port)]
+            return True, port_url, analysis
+        return False, "", {}
+
+    def start_view(view):
+        view.url = local_url
+        return view
+
+    async def wait_for_exit():
+        captured["final"] = capsys.readouterr().out
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(subsurfer, "get_version_notification", lambda: None)
+    monkeypatch.setattr(subsurfer, "print_banner", Mock())
+    monkeypatch.setattr(subsurfer, "Thread", Mock())
+    monkeypatch.setattr(subsurfer.ResultsView, "__enter__", start_view)
+    monkeypatch.setattr(subsurfer.ResultsView, "__exit__", Mock())
+    monkeypatch.setattr(subsurfer, "wait_for_results_view", wait_for_exit)
+    monkeypatch.setattr(controller, "PassiveHandler", make_passive_handler)
+    monkeypatch.setattr(web_scanner, "HAS_WAPPALYZER", False)
+    monkeypatch.setattr(web_scanner.WebScanner, "__aenter__", enter_scanner)
+    monkeypatch.setattr(web_scanner.WebScanner, "check_web_server", check_web_server)
+    monkeypatch.setattr(web_scanner.WebScanner, "_is_host_active", lambda scanner, host: True)
+    monkeypatch.setattr(controller.TakeoverHandler, "check_domain", AsyncMock(
+        side_effect=lambda subdomain: takeover if subdomain == OTHER_HOST else None,
+    ))
+
+    await run_cli(monkeypatch, output_path, "--port", "80", "--takeover")
+
+    discovery_lines = captured["discovery"].splitlines()
+    assert f"ℹ️ Target Domain: {TARGET}" in discovery_lines
+    assert f"Results view: {local_url}" in discovery_lines
+    assert "[*] crt.sh Start Scan..." in discovery_lines
+    for subdomain in SUBDOMAINS:
+        assert f"[*] Scanning: {subdomain}" in captured[subdomain].splitlines()
+    output = "".join(captured.values())
+    assert "[+] crt.sh Scan completed: 2 found" in output.splitlines()
+    assert "[*] Starting Takeover Detection Scan for 2 subdomains..." in output.splitlines()
+    finding = f"{OTHER_HOST} -> Example service (CNAME: unclaimed.example.test)"
+    assert f"[!] VULNERABLE: {finding}" in output.splitlines()
+    assert "\n".join([
+        "✅ A total of 2 found Subdomains",
+        "ℹ️ Subdomains Discovered:",
+        OTHER_HOST,
+        WEB_HOST,
+        "",
+        "ℹ️ Web Server Discovered:",
+        WEB_HOST,
+        "",
+        "ℹ️ Web Service Details:",
+        f"{port_url}: {analysis}",
+        "",
+        "ℹ️ Port Scan Results:",
+        port_url,
+        "",
+        "ℹ️ Activated Services:",
+        OTHER_HOST,
+        "",
+        f"✅ Path where results are saved: {output_path}",
+        "",
+        "ℹ️ Takeover Result:",
+        finding,
+    ]) in captured["final"]
+    assert f"{port_url}:80" not in output
 
 
 @pytest.mark.asyncio

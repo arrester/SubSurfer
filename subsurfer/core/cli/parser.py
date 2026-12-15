@@ -54,7 +54,7 @@ def create_parser():
     parser.add_argument('-o', '--output',
                       help='Output file path')
     parser.add_argument('--no-view', action='store_true',
-                      help='Print results in the terminal and exit after the scan')
+                      help='Skip the results view and exit after the scan')
     parser.add_argument('-pipeweb', action='store_true',
                       help='Output web server results for pipeline')
     parser.add_argument('-pipesub', action='store_true',
